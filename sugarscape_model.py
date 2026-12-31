@@ -7,6 +7,7 @@ from mesa.discrete_space.property_layer import PropertyLayer
 import numpy as np
 
 from sugarscape_map import generate_base_terrain
+from sugarscape_map import generate_water
 from sugarscape_agents import SugarAgent
 from sugarscape_disease import SugarDisease
 
@@ -55,6 +56,7 @@ class Sugarscape(Model):
             enable_fights = True,
             max_fight_take_rate = .5,
             culture_length = 11,
+            fertility_thresh = .75,
             rng = None
     ):
         super().__init__(rng = rng)
@@ -77,6 +79,8 @@ class Sugarscape(Model):
         self.max_fight_take_rate = max_fight_take_rate
         self.fight_deaths = []
         self.total_fights = 0
+        self.fertility_thresh = fertility_thresh
+
 
         self.grid = OrthogonalVonNeumannGrid(
             (self.width, self.height), torus = True   , random = self.random
@@ -103,8 +107,15 @@ class Sugarscape(Model):
         )
 
         #self.sugar_distribution = np.genfromtxt("sugar-map.txt")
-        self.sugar_distribution = generate_base_terrain(seed = int(self.rng.integers(1_000_000))) + 1
-        self.spice_distribution = generate_base_terrain(seed = int(self.rng.integers(1_000_000))) + 1
+        map_seed = int(self.rng.integers(1_000_000))
+        self.sugar_distribution = generate_base_terrain(seed = map_seed) + 1
+        self.spice_distribution = generate_base_terrain(seed = map_seed + 250) + 1
+        self.water_distribution = generate_water(self.sugar_distribution,
+                                                 self.spice_distribution,
+                                                 seed = map_seed + 500,
+                                                 coverage = .18,
+                                                 fertility_pull = .25)
+        self.water_distance = self.dist_from_water(self.water_distribution)
 
         self.grid.add_property_layer(
             PropertyLayer.from_data("sugar", self.sugar_distribution)
@@ -113,13 +124,18 @@ class Sugarscape(Model):
             PropertyLayer.from_data("spice", self.spice_distribution)
         )
         self.grid.add_property_layer(
+            PropertyLayer.from_data("water", self.water_distribution)
+        )
+        self.grid.add_property_layer(
             PropertyLayer("pollution", (self.width, self.height), default_value = 0.0, dtype = np.float64)
         )
+
+        land = [cell for cell in self.grid.all_cells.cells if not cell.water]
 
         SugarAgent.create_agents(
             self,
             init_pop,
-            self.random.choices(self.grid.all_cells.cells, k = init_pop),
+            self.random.choices(land, k = init_pop),
             endow_sugar = self.rng.integers(
                 endowment_min, endowment_max, (init_pop,), endpoint = True
             ),
@@ -154,18 +170,36 @@ class Sugarscape(Model):
         return (np.roll(a, 1, axis=0) + np.roll(a, -1, axis=0)
                 + np.roll(a, 1, axis=1) + np.roll(a, -1, axis=1))
 
+    def dist_from_water(self, a):
+        distance = np.where(a > 0, 0, np.inf)
+
+        while True:
+            nearest_neighbor = np.minimum.reduce([
+                np.roll(distance, 1, axis = 0), np.roll(distance, -1, axis = 0),
+                np.roll(distance, 1, axis = 1), np.roll(distance, -1, axis = 1)
+            ])
+            updated = np.minimum(distance, nearest_neighbor + 1)
+
+            if np.array_equal(updated, distance):
+                return distance
+            distance = updated
+
+
+
     def regrowth(self,
                  resource,
                  baseline = 0.05,
                  self_multi = 0.2,
                  neighbor_multi = 0.1,
-                 winter_factor = 0.5):
+                 winter_factor = 0.5,
+                 water_factor = 1.5):
         if self.season_length == 0:
             winter_factor = 1
 
         neighbor_mean = self.neighbor_sum(resource) / 4
 
         growth = baseline + self_multi * resource + neighbor_multi * neighbor_mean
+        growth *= 1 + (water_factor - 1) * 0.5 ** (self.water_distance - 1)
 
         half = self.height // 2
         if self.is_summer:

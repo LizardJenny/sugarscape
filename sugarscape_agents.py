@@ -194,15 +194,13 @@ class SugarAgent(CellAgent):
         w, h = self.model.grid.width, self.model.grid.height
 
         visible = [center_cell]
-        for d in range(1, distance + 1):
-            coords = [
-                ((x + d) % w, y),
-                ((x - d) % w, y),
-                (x, (y + d) % h),
-                (x, (y - d) % h)
-            ]
-            for cx, cy in coords:
-                visible.append(self.model.grid[(cx, cy)])
+        for dx, dy in [(1, 0), (-1, 0), (0, 1), (0, -1)]:
+            for d in range(1, distance + 1):
+                cell = self.model.grid[((x + dx * d) % w, (y + dy * d) % h)]
+                if cell.water:
+                    break
+
+                visible.append(cell)
 
         return visible
 
@@ -212,7 +210,7 @@ class SugarAgent(CellAgent):
 
     def bump_agent(self, agent):
         empty_neighbors = [
-            cell for cell in agent.cell.neighborhood if cell.is_empty
+            cell for cell in agent.cell.neighborhood if cell.is_empty and not cell.water
         ]
 
         if not empty_neighbors:
@@ -289,8 +287,8 @@ class SugarAgent(CellAgent):
         self.age += 1
 
     def is_fertile(self):
-        return ((self.sugar >= self.endow_sugar)
-                and (self.spice >= self.endow_spice)
+        return ((self.sugar >= self.endow_sugar * self.model.fertility_thresh)
+                and (self.spice >= self.endow_spice * self.model.fertility_thresh)
                 and (self.age >= 18)
                 and (self.age <= 60))
 
@@ -351,11 +349,13 @@ class SugarAgent(CellAgent):
         if self.sex != 'Female' or not self.is_fertile():
             return
 
-        neighborhood = self.cell.get_neighborhood(radius = 1)
+        partner_neighborhood = self.cell.get_neighborhood(radius = 2)
+        location_neighborhood = self.cell.get_neighborhood(radius = 1)
 
-        candidate_locations = [cell for cell in neighborhood if cell.is_empty]
+        candidate_locations = [cell for cell in location_neighborhood
+                               if cell.is_empty and not cell.water]
         candidate_partners = [
-            a for a in neighborhood.agents
+            a for a in partner_neighborhood.agents
             if a.sex != self.sex and a.is_fertile()
         ]
 

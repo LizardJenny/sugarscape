@@ -15,7 +15,7 @@ def agent_portrayal(agent):
     return AgentPortrayalStyle(
         x = agent.cell.coordinate[0],
         y = agent.cell.coordinate[1],
-        color = 'red' if agent.color else 'blue',
+        color = 'red' if agent.color else 'purple',
         marker = 'o',
         size = 5,
         zorder = 1
@@ -24,7 +24,11 @@ def agent_portrayal(agent):
 def propertylayer_portrayal(layer):
     if layer.name == 'sugar':
         return PropertyLayerStyle(
-            color = 'blue', alpha = 0.8, colorbar = True, vmin = 0, vmax = 10
+            color = 'orange', alpha = 0.8, colorbar = True, vmin = 0, vmax = 10
+        )
+    elif layer.name == 'water':
+        return PropertyLayerStyle(
+            color = 'blue', alpha = 1, vmin = 0, vmax = 1
         )
     elif layer.name == 'spice':
         return PropertyLayerStyle(
@@ -51,6 +55,7 @@ model_params = {
         "Initial Population", value=400, min=50, max=500, step=10
     ),
     "enable_trade": {"type": "Checkbox", "value": True, "label": "Enable Trading"},
+    "enable_fights": {"type": "Checkbox", "value": True, "label": "Enable Fights"},
     "pollution_factor": Slider("Pollution from Eating Sugar", value = 0.05, min = 0, max = .5, step = 0.05),
     "pollution_decay": Slider("% Pollution Decays per Turn", value = .1, min = 0, max = 1, step = 0.05),
     "pollution_damage": Slider("Pollution Damage to Regrowth", value = .5, min = 0, max = 1, step = 0.1),
