@@ -15,7 +15,7 @@ def agent_portrayal(agent):
     return AgentPortrayalStyle(
         x = agent.cell.coordinate[0],
         y = agent.cell.coordinate[1],
-        color = 'red',
+        color = 'red' if agent.color else 'blue',
         marker = 'o',
         size = 5,
         zorder = 1
@@ -90,7 +90,10 @@ page = SolaraViz(
     components = [
         make_plot_component("Price Spread", page = 1),
         make_plot_component("# of Agents", page = 1),
-        make_plot_component("Price", page = 1)
+        make_plot_component("Price", page = 1),
+        make_plot_component("Share Culture Red", page = 1),
+        make_plot_component("Total Fights", page = 2),
+        make_plot_component("Fight Deaths", page = 2)
     ],
     model_params = model_params,
     name = 'Sugarscape Testing Grounds',

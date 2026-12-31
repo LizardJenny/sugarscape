@@ -1,8 +1,9 @@
 
 from mesa.discrete_space import CellAgent
-from numpy.lib.stride_tricks import sliding_window_view
 
 import math
+import statistics
+import numpy as np
 
 def get_distance(cell_1, cell_2, width = 50, height = 50):
 
@@ -48,6 +49,9 @@ class SugarAgent(CellAgent):
             vision = 0,
             sex = "Male",
             start_age = 0,
+            strength = 0.5,
+            culture_length = 0,
+            culture = None,
             lifespan = 100
     ):
         super().__init__(model)
@@ -66,12 +70,34 @@ class SugarAgent(CellAgent):
         self.prices = []
         self.trade_partners = []
         self.diseases = []
+        self.fights_won = []
+        self.fights_lost = []
+        if culture is None:
+            culture = self.random.choices([0,1], k = culture_length)
+        self.culture = list(culture)
         self.immune_system = "".join(self.random.choices("01", k = 50))
         self.lifespan = lifespan
         self.starved = 0
+        self.strength = strength
+        self.color = statistics.mode(self.culture)
 
     def is_starved(self):
         return (self.sugar <= 0) or (self.spice <= 0)
+
+    def culture_diff(self, other):
+        if (self.culture is not None) & (other.culture is not None):
+            return sum(a != b for a, b in zip(self.culture, other.culture))
+        return None
+
+    def culture_shift(self, other):
+        culture_length = len(self.culture)
+        culture_swap_pos = self.rng.integers(culture_length)
+        self.culture[culture_swap_pos] = other.culture[culture_swap_pos]
+        self.color = statistics.mode(self.culture)
+
+    def spread_culture(self):
+        for neighbor in self.cell.get_neighborhood(radius = 1).agents:
+            neighbor.culture_shift(self)
 
     def calculate_welfare(self, sugar, spice):
         m_total = self.metabolism_sugar + self.metabolism_spice
@@ -163,37 +189,103 @@ class SugarAgent(CellAgent):
 
         self.trade(other)
 
+    def get_cardinal_cells(self, center_cell, distance):
+        x, y = center_cell.coordinate
+        w, h = self.model.grid.width, self.model.grid.height
+
+        visible = [center_cell]
+        for d in range(1, distance + 1):
+            coords = [
+                ((x + d) % w, y),
+                ((x - d) % w, y),
+                (x, (y + d) % h),
+                (x, (y - d) % h)
+            ]
+            for cx, cy in coords:
+                visible.append(self.model.grid[(cx, cy)])
+
+        return visible
+
+
+    def prob_win_fight(self, enemy):
+        return (self.strength) / (self.strength + enemy.strength)
+
+    def bump_agent(self, agent):
+        empty_neighbors = [
+            cell for cell in agent.cell.neighborhood if cell.is_empty
+        ]
+
+        if not empty_neighbors:
+            agent.bequeath()
+            self.model.fight_deaths.append(agent.unique_id)
+            agent.remove()
+        else:
+            agent.cell = self.random.choice(empty_neighbors)
+
     def move(self):
-        neighboring_cells = [
-            cell
-            for cell in self.cell.get_neighborhood(self.vision, include_center = True)
-            if cell.is_empty or cell is self.cell
-        ]
+        visible_cells = self.get_cardinal_cells(self.cell, self.vision)
+        candidates = []
 
-        welfares = [
-            self.calculate_welfare(
-                self.sugar + cell.sugar,
-                self.spice + cell.spice
+        for c in visible_cells:
+            enemy = next(
+                (a for a in c.agents if isinstance(a, SugarAgent) and a is not self),
+                None,
             )
-            for cell in neighboring_cells
-        ]
 
-        max_welfare = max(welfares)
+            if enemy is None:
+                sugar_loot = 0
+                spice_loot = 0
+            elif enemy.color != self.color and self.model.enable_fights:
+                sugar_loot = ((enemy.sugar * self.prob_win_fight(enemy) * self.model.max_fight_take_rate)
+                        - (self.sugar * (1 - self.prob_win_fight(enemy)) * self.model.max_fight_take_rate))
+                spice_loot = ((enemy.spice * self.prob_win_fight(enemy) * self.model.max_fight_take_rate)
+                        - (self.spice * (1 - self.prob_win_fight(enemy))) * self.model.max_fight_take_rate)
+            else:
+                continue
 
-        candidates = [
-            cell
-            for cell, welfare in zip(neighboring_cells, welfares) if math.isclose(welfare, max_welfare)
-        ]
+            payoff_sugar = c.sugar + sugar_loot + self.sugar
+            payoff_spice = c.spice + spice_loot + self.spice
+            projected_welfare = self.calculate_welfare(payoff_sugar, payoff_spice)
 
-        min_dist = min(get_distance(self.cell, cell) for cell in candidates)
+            dist = get_distance(self.cell, c, self.model.width, self.model.height)
+            candidates.append((projected_welfare, -dist, self.random.random(), c, enemy, sugar_loot, spice_loot))
 
-        final_candidates = [
-            cell
-            for cell in candidates
-            if math.isclose(get_distance(self.cell, cell), min_dist, rel_tol=1e-02)
-        ]
+        if not candidates:
+            return
 
-        self.cell = self.random.choice(final_candidates)
+        candidates.sort(key = lambda item: (item[0], item[1], item[2]), reverse = True)
+        _, _, _, best_cell, target_enemy, sugar_loot, spice_loot = candidates[0]
+
+        if target_enemy is not None:
+            win_fight = self.random.random() < self.prob_win_fight(target_enemy)
+            self.model.total_fights += 1
+
+            if win_fight:
+                self.cell = best_cell
+                sugar_take = target_enemy.sugar * self.model.max_fight_take_rate
+                spice_take = target_enemy.spice * self.model.max_fight_take_rate
+                self.sugar += sugar_take
+                self.spice += spice_take
+                target_enemy.sugar -= sugar_take
+                target_enemy.spice -= spice_take
+                self.bump_agent(target_enemy)
+                self.fights_won.append(target_enemy.unique_id)
+                target_enemy.fights_lost.append(self.unique_id)
+
+            else:
+                self.cell = best_cell
+                sugar_lost = self.sugar * self.model.max_fight_take_rate
+                spice_lost = self.spice * self.model.max_fight_take_rate
+                self.sugar -= sugar_lost
+                self.spice -= spice_lost
+                target_enemy.sugar += sugar_lost
+                target_enemy.spice += spice_lost
+                self.bump_agent(self)
+                self.fights_lost.append(target_enemy.unique_id)
+                target_enemy.fights_won.append(self.unique_id)
+        else:
+            self.cell = best_cell
+
         self.age += 1
 
     def is_fertile(self):
@@ -287,6 +379,14 @@ class SugarAgent(CellAgent):
         child_lifespan = self.rng.integers(low_lifespan, high_lifespan, endpoint=True)
         child_lifespan += age_noise
         child_lifespan = max(self.model.lifespan_min, min(child_lifespan, self.model.lifespan_max))
+        low_strength = min(self.strength, partner.strength)
+        high_strength = max(self.strength, partner.strength)
+        strength_noise = self.rng.uniform(-.05, .05)
+        child_strength = self.rng.uniform(low_strength, high_strength)
+        child_strength += strength_noise
+        child_strength = max(0, min(child_strength, 1))
+        culture_mask = self.rng.integers(0, 2, size = self.model.culture_length)
+        child_culture = np.where(culture_mask, self.culture, partner.culture)
 
         child = self.__class__(
             self.model,
@@ -298,6 +398,9 @@ class SugarAgent(CellAgent):
             self.random.choice((self.vision, partner.vision)),
             self.random.choice((self.sex, partner.sex)),
             0,
+            child_strength,
+            len(child_culture),
+            child_culture,
             child_lifespan
         )
 

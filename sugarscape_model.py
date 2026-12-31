@@ -52,6 +52,9 @@ class Sugarscape(Model):
             winter_factor = 0.5,
             new_disease_chance = .05,
             enable_trade = True,
+            enable_fights = True,
+            max_fight_take_rate = .5,
+            culture_length = 11,
             rng = None
     ):
         super().__init__(rng = rng)
@@ -67,8 +70,13 @@ class Sugarscape(Model):
         self.season_length = season_length
         self.winter_factor = winter_factor
         self.enable_trade = enable_trade
+        self.enable_fights = enable_fights
         self.diseases = []
         self.new_disease_chance = new_disease_chance
+        self.culture_length = culture_length
+        self.max_fight_take_rate = max_fight_take_rate
+        self.fight_deaths = []
+        self.total_fights = 0
 
         self.grid = OrthogonalVonNeumannGrid(
             (self.width, self.height), torus = True   , random = self.random
@@ -84,7 +92,10 @@ class Sugarscape(Model):
                 ),
                 "Price Spread": lambda m: price_spread(
                     flatten([a.prices for a in m.agents])
-                )
+                ),
+                "Share Culture Red": lambda m: sum(a.color for a in m.agents) / max(1, len(m.agents)),
+                "Total Fights": "total_fights",
+                "Fight Deaths": lambda m: len(m.fight_deaths)
             },
             agent_reporters = {
                 "Trade Network": lambda a: get_trade(a)
@@ -126,6 +137,8 @@ class Sugarscape(Model):
             ),
             sex = self.random.choices(("Male", "Female"), k = init_pop),
             start_age = self.rng.integers(0, lifespan_min, (init_pop,), endpoint = True),
+            strength = self.rng.beta(10, 10, (init_pop,)),
+            culture_length = self.culture_length,
             lifespan = self.rng.integers(lifespan_min, lifespan_max, (init_pop,), endpoint = True)
         )
 
@@ -197,8 +210,13 @@ class Sugarscape(Model):
         for agent in agent_shuffle:
             agent.prices = []
             agent.trade_partners = []
+            if agent.cell is None:
+                continue
             agent.move()
+            if agent.cell is None:
+                continue
             agent.eat()
+            agent.spread_culture()
             agent.spread_disease()
             agent.maybe_sex()
             agent.maybe_die()
